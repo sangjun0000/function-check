@@ -1,0 +1,22 @@
+{
+  "name": "function-check",
+  "version": "2.0.0",
+  "description": "MCP server for web, HTTP, and local function verification with test suites",
+  "type": "module",
+  "bin": {
+    "function-check": "build/index.js"
+  },
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "latest",
+    "jsonpath-plus": "^10.4.0",
+    "playwright": "latest",
+    "yaml": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "typescript": "latest"
+  }
+}

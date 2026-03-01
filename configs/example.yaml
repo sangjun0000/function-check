@@ -1,0 +1,14 @@
+name: "Example Function Check"
+targets:
+  - type: web
+    name: "Homepage loads"
+    url: "https://example.com"
+    actions:
+      - { type: navigate, url: "/" }
+      - { type: check_text, selector: "h1", expected: "Example Domain" }
+      - { type: screenshot, name: "homepage" }
+
+  - type: local
+    name: "Node.js version check"
+    command: "node --version"
+    expected_exit_code: 0

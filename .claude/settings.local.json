@@ -1,0 +1,6 @@
+{
+  "enabledMcpjsonServers": [
+    "stellar-memory"
+  ],
+  "enableAllProjectMcpServers": true
+}

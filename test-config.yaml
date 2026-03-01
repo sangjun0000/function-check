@@ -1,0 +1,11 @@
+name: test-suite
+targets:
+  - type: local
+    name: echo-test
+    command: echo hello
+    expected_exit_code: 0
+    expected_output: hello
+  - type: local
+    name: node-version
+    command: node --version
+    expected_exit_code: 0
