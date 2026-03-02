@@ -1,7 +1,7 @@
 {
   "name": "function-check",
-  "version": "2.0.0",
-  "description": "MCP server for web, HTTP, and local function verification with test suites",
+  "version": "4.0.0",
+  "description": "AI-native integrated verification platform — Web, HTTP, and CLI testing with orchestration, smart reporting, and failure intelligence",
   "type": "module",
   "bin": {
     "function-check": "build/index.js"

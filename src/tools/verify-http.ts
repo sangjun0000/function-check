@@ -1,8 +1,9 @@
 import { executeHttpRequest } from '../utils/http-client.js';
+import { analyzeFailure } from '../utils/failure-advisor.js';
 import type { HttpVerifyParams, HttpVerifyResult } from '../types.js';
 
 export async function verifyHttp(params: HttpVerifyParams): Promise<HttpVerifyResult> {
-  return executeHttpRequest({
+  const result = await executeHttpRequest({
     method: params.method,
     url: params.url,
     headers: params.headers,
@@ -13,4 +14,11 @@ export async function verifyHttp(params: HttpVerifyParams): Promise<HttpVerifyRe
     retries: params.retries,
     retry_delay: params.retry_delay,
   });
+
+  if (!result.success) {
+    const advice = analyzeFailure(result);
+    if (advice) result.advice = advice;
+  }
+
+  return result;
 }

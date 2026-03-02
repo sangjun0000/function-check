@@ -1,14 +1,15 @@
 import { runActions } from '../utils/playwright.js';
+import { analyzeFailure } from '../utils/failure-advisor.js';
 import type { WebVerifyParams, WebVerifyResult, ActionResult } from '../types.js';
 
 export async function verifyWeb(params: WebVerifyParams): Promise<WebVerifyResult> {
-  const { url, actions } = params;
+  const { url, actions, session_id, pause_on_failure } = params;
 
   let results: ActionResult[] = [];
   let browser;
 
   try {
-    const outcome = await runActions(url, actions);
+    const outcome = await runActions(url, actions, { session_id, pause_on_failure });
     browser = outcome.browser;
     results = outcome.results;
   } catch (err: unknown) {
@@ -21,6 +22,7 @@ export async function verifyWeb(params: WebVerifyParams): Promise<WebVerifyResul
       duration: 0,
     }));
   } finally {
+    // Only close ephemeral browsers (session_id browsers are managed by BrowserSession)
     if (browser) {
       await browser.close();
     }
@@ -29,11 +31,18 @@ export async function verifyWeb(params: WebVerifyParams): Promise<WebVerifyResul
   const passed = results.filter((r) => r.success).length;
   const failed = results.filter((r) => !r.success).length;
 
-  return {
+  const baseResult: WebVerifyResult = {
     url,
     results,
     totalActions: results.length,
     passed,
     failed,
   };
+
+  if (failed > 0) {
+    const advice = analyzeFailure(baseResult);
+    if (advice) baseResult.advice = advice;
+  }
+
+  return baseResult;
 }

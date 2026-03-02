@@ -1,5 +1,6 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
+import { analyzeFailure } from '../utils/failure-advisor.js';
 import type { LocalVerifyParams, LocalVerifyResult } from '../types.js';
 
 const execAsync = promisify(exec);
@@ -58,7 +59,7 @@ export async function verifyLocal(params: LocalVerifyParams): Promise<LocalVerif
   const duration = Date.now() - startTime;
 
   if (timedOut) {
-    return {
+    const result: LocalVerifyResult = {
       command,
       exitCode: null,
       stdout,
@@ -67,10 +68,12 @@ export async function verifyLocal(params: LocalVerifyParams): Promise<LocalVerif
       success: false,
       message: `Command timed out after ${timeout}ms`,
     };
+    result.advice = analyzeFailure(result);
+    return result;
   }
 
   if (commandNotFound) {
-    return {
+    const result: LocalVerifyResult = {
       command,
       exitCode: null,
       stdout,
@@ -79,6 +82,8 @@ export async function verifyLocal(params: LocalVerifyParams): Promise<LocalVerif
       success: false,
       message: `Command not found: ${command}`,
     };
+    result.advice = analyzeFailure(result);
+    return result;
   }
 
   const exitCodeMatch = exitCode === expected_exit_code;
@@ -94,7 +99,7 @@ export async function verifyLocal(params: LocalVerifyParams): Promise<LocalVerif
     message = `Output mismatch: expected output to contain "${expected_output}"`;
   }
 
-  return {
+  const result: LocalVerifyResult = {
     command,
     exitCode,
     stdout,
@@ -103,4 +108,10 @@ export async function verifyLocal(params: LocalVerifyParams): Promise<LocalVerif
     success,
     message,
   };
+
+  if (!success) {
+    result.advice = analyzeFailure(result);
+  }
+
+  return result;
 }

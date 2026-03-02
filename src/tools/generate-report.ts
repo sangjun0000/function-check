@@ -1,13 +1,25 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { ReportParams } from '../types.js';
 import { generateReportMarkdown } from '../utils/reporter.js';
+import { collectEnvironmentContext } from '../utils/env-context.js';
 
-export async function generateReport(params: ReportParams): Promise<{ filePath: string; content: string }> {
-  const { title, results, output_path } = params;
+export interface GenerateReportParams extends ReportParams {
+  previous_results?: unknown[];
+  include_environment?: boolean;
+}
+
+export async function generateReport(params: GenerateReportParams): Promise<{ filePath: string; content: string }> {
+  const { title, results, output_path, previous_results, include_environment } = params;
 
   const date = new Date().toISOString();
-  const content = generateReportMarkdown(title, date, results);
+
+  const environment = (include_environment !== false) ? collectEnvironmentContext() : undefined;
+
+  const content = generateReportMarkdown(title, date, results, {
+    environment,
+    previousResults: previous_results,
+  });
 
   const timestamp = date.replace(/[:.]/g, '-').replace('T', '_').split('Z')[0];
   const filePath = output_path ?? join('reports', `report-${timestamp}.md`);
