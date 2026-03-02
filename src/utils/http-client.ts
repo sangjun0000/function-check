@@ -2,12 +2,10 @@ import { JSONPath } from 'jsonpath-plus';
 // AJV v8 exports a CJS module; use createRequire for correct instantiation under Node16 ESM
 import { createRequire } from 'node:module';
 const _require = createRequire(import.meta.url);
-// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 const AjvClass = _require('ajv');
 import type { HttpAssertions, AssertionDetail, HttpVerifyResult } from '../types.js';
 import { defaultConfig } from './config.js';
 
-// eslint-disable-next-line @typescript-eslint/no-unsafe-call
 const ajv = new AjvClass();
 
 const DEFAULT_TIMEOUT = defaultConfig.defaultHttpTimeoutMs;
