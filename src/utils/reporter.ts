@@ -44,14 +44,6 @@ function isWrappedResult(item: unknown): item is WrappedResult {
   );
 }
 
-interface NormalizedItem {
-  wrapped: WrappedResult;
-  name?: string;
-  duration?: number;
-  success: boolean;
-  startTime?: string;
-  endTime?: string;
-}
 
 function isSuiteTargetResult(item: unknown): item is { name: string; type: string; success: boolean; duration: number; message: string } {
   return (

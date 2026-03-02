@@ -98,7 +98,7 @@ export async function loadConfig(config_path: string): Promise<Config> {
     raw = await readFile(config_path, 'utf-8');
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    throw new Error(`Config file not found or unreadable: ${config_path}\n${message}`);
+    throw new Error(`Config file not found or unreadable: ${config_path}\n${message}`, { cause: err });
   }
 
   let parsed: unknown;
@@ -106,7 +106,7 @@ export async function loadConfig(config_path: string): Promise<Config> {
     parsed = YAML.parse(raw);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    throw new Error(`Invalid YAML in config file: ${config_path}\n${message}`);
+    throw new Error(`Invalid YAML in config file: ${config_path}\n${message}`, { cause: err });
   }
 
   if (!isConfig(parsed)) {

@@ -5,6 +5,7 @@ import type { WebVerifyParams, WebVerifyResult, ActionResult } from '../types.js
 export async function verifyWeb(params: WebVerifyParams): Promise<WebVerifyResult> {
   const { url, actions, session_id, pause_on_failure } = params;
 
+  // eslint-disable-next-line no-useless-assignment
   let results: ActionResult[] = [];
   let browser;
 

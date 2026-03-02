@@ -1,13 +1,16 @@
 {
   "name": "function-check",
-  "version": "4.0.0",
-  "description": "AI-native integrated verification platform — Web, HTTP, and CLI testing with orchestration, smart reporting, and failure intelligence",
+  "version": "6.1.0",
+  "description": "AI-native verification platform — Web, HTTP, and CLI testing with orchestration, smart reporting, and failure intelligence",
   "type": "module",
   "bin": {
     "function-check": "build/index.js"
   },
   "scripts": {
-    "build": "tsc"
+    "build": "tsc",
+    "test": "vitest run",
+    "lint": "eslint src/",
+    "check": "npm run lint && npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "latest",
@@ -16,7 +19,11 @@
     "yaml": "latest"
   },
   "devDependencies": {
-    "@types/node": "latest",
-    "typescript": "latest"
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^25.3.3",
+    "eslint": "^10.0.2",
+    "typescript": "latest",
+    "typescript-eslint": "^8.56.1",
+    "vitest": "^4.0.18"
   }
 }

@@ -19,8 +19,11 @@ export async function verifyLocal(params: LocalVerifyParams): Promise<LocalVerif
 
   const startTime = Date.now();
 
+  // eslint-disable-next-line no-useless-assignment
   let exitCode: number | null = null;
+  // eslint-disable-next-line no-useless-assignment
   let stdout = '';
+  // eslint-disable-next-line no-useless-assignment
   let stderr = '';
   let timedOut = false;
   let commandNotFound = false;
