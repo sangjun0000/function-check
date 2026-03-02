@@ -22,7 +22,7 @@ interface ParsedCondition {
 
 function resolveVariables(expr: string, context: Map<string, string>): string {
   return expr.replace(VARIABLE_PATTERN, (_match, key: string) => {
-    return context.has(key) ? (context.get(key) as string) : '';
+    return context.has(key) ? (context.get(key) as string) : `{{${key}}}`;
   });
 }
 
@@ -78,7 +78,11 @@ function compareValues(left: string, operator: Operator, right: string): boolean
       const leftNum = parseFloat(left);
       const rightNum = parseFloat(right);
       if (isNaN(leftNum) || isNaN(rightNum)) {
-        // Fall back to lexicographic comparison
+        // NOTE: when either value is non-numeric (including when both are NaN),
+        // comparison falls back to lexicographic string ordering. This is
+        // intentional but can produce surprising results for mixed inputs
+        // (e.g., "10" > "9" is false lexicographically). Use string == / !=
+        // operators for non-numeric comparisons to avoid this behavior.
         if (operator === '>') return left > right;
         if (operator === '<') return left < right;
         if (operator === '>=') return left >= right;

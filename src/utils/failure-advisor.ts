@@ -108,9 +108,7 @@ function detectCategory(result: FailureResult): FailureAdvice | null {
 
   // HTTP 500
   if (
-    result.status !== undefined &&
-    result.status !== null &&
-    result.status >= 500 ||
+    (result.status !== undefined && result.status !== null && result.status >= 500) ||
     messageLower.includes('500') ||
     messageLower.includes('server error') ||
     messageLower.includes('internal server')
@@ -179,10 +177,8 @@ function detectCategory(result: FailureResult): FailureAdvice | null {
 
   // Local: non-zero exit code
   if (
-    result.exitCode !== undefined &&
-    result.exitCode !== null &&
-    result.exitCode !== 0 ||
-    messageLower.includes('exit code') && !messageLower.includes('exit code 0')
+    (result.exitCode !== undefined && result.exitCode !== null && result.exitCode !== 0) ||
+    (messageLower.includes('exit code') && !messageLower.includes('exit code 0'))
   ) {
     return {
       possible_causes: [
@@ -273,7 +269,7 @@ export function analyzeFailure(result: unknown): FailureAdvice | undefined {
   if (r.success === true) return undefined;
 
   // Web results have a nested results array
-  if (Array.isArray(r.results)) {
+  if (Array.isArray(r.results) && r.results && r.results.length > 0) {
     const webAdvice = detectWebActionFailure(r);
     return webAdvice ?? undefined;
   }

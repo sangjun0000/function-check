@@ -3,7 +3,24 @@ import { platform, release, arch } from 'node:os';
 import { cwd } from 'node:process';
 import type { EnvironmentContext } from '../types.js';
 
-const SAFE_ENV_VARS = ['NODE_ENV', 'CI', 'GITHUB_ACTIONS', 'RUNNER_OS', 'TZ', 'LANG', 'LC_ALL'];
+const SAFE_ENV_VARS = [
+  'NODE_ENV', 'TZ', 'LANG', 'LC_ALL', 'RUNNER_OS',
+  // GitHub Actions
+  'GITHUB_ACTIONS', 'GITHUB_WORKSPACE', 'GITHUB_REF', 'GITHUB_SHA',
+  'GITHUB_RUN_ID', 'GITHUB_REPOSITORY',
+  // Generic CI
+  'CI',
+  // GitLab CI
+  'GITLAB_CI',
+  // Jenkins
+  'JENKINS_URL', 'JENKINS_BUILD_NUMBER',
+  // Vercel
+  'VERCEL', 'VERCEL_ENV',
+  // Netlify
+  'NETLIFY',
+  // Railway
+  'RAILWAY_ENVIRONMENT',
+];
 
 function getGitContext(): { branch: string; commit: string } | undefined {
   try {

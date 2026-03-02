@@ -4,14 +4,16 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 
 import { verifyWeb } from './tools/verify-web.js';
-import { debugWeb } from './tools/debug-web.js';
 import { verifyLocal } from './tools/verify-local.js';
 import { verifyHttp } from './tools/verify-http.js';
 import { runSuite } from './tools/run-suite.js';
 import { generateReport } from './tools/generate-report.js';
-import { loadConfig } from './tools/load-config.js';
-import { compareResultsTool } from './tools/compare-results.js';
-import { planVerification } from './tools/plan-verification.js';
+import { discover } from './tools/discover.js';
+import { verifyWs } from './tools/verify-ws.js';
+import { getAllVariables } from './utils/session-context.js';
+
+// Module-level verification history store (last 10 results)
+const verificationHistory: unknown[] = [];
 
 const server = new McpServer({
   name: 'function-check',
@@ -26,11 +28,12 @@ function toolError(tool: string, error: unknown) {
   };
 }
 
-// Shared action schema used by verify_web and debug_web
+// Shared action schema used by verify_web
 const webActionSchema = z.object({
   type: z.enum([
     'navigate', 'click', 'fill', 'screenshot', 'check_text', 'check_visible', 'wait',
     'snapshot', 'mock_route', 'clear_mocks', 'console_log', 'evaluate',
+    'visual_compare', 'a11y_audit', 'performance', 'wait_stable',
   ]),
   url: z.string().optional().describe('URL for navigate action'),
   selector: z.string().optional().describe('CSS selector for click, fill, check_text, check_visible, wait'),
@@ -43,48 +46,31 @@ const webActionSchema = z.object({
   body: z.string().optional().describe('Mock response body for mock_route'),
   headers: z.record(z.string(), z.string()).optional().describe('Mock response headers for mock_route'),
   script: z.string().optional().describe('JavaScript expression to evaluate for evaluate action'),
+  threshold: z.number().optional().describe('Pixel diff threshold percentage for visual_compare (default: 0.1)'),
 });
 
 // Tool: verify_web
 server.tool(
   'verify_web',
-  'Verify web application behavior by running a sequence of browser actions',
+  'Verify web application behavior by running a sequence of browser actions. Pass headed: true to run in a visible browser window for debugging.',
   {
     url: z.string().describe('The starting URL to navigate to'),
     actions: z.array(webActionSchema).describe('Sequence of browser actions to execute'),
     session_id: z.string().optional().describe('Named session ID — reuse browser context across calls to preserve login state'),
     pause_on_failure: z.boolean().optional().describe('Stop on first failed action'),
+    headed: z.boolean().optional().describe('Run in headed (non-headless) browser mode for debugging — keeps browser visible'),
+    record_video: z.boolean().optional().describe('Record video of the browser session — saved only when there are failures'),
   },
-  async ({ url, actions, session_id, pause_on_failure }) => {
+  async ({ url, actions, session_id, pause_on_failure, headed, record_video }) => {
     try {
-      const result = await verifyWeb({ url, actions, session_id, pause_on_failure });
+      const result = await verifyWeb({ url, actions, session_id, pause_on_failure, headed, record_video });
+      verificationHistory.push(result);
+      if (verificationHistory.length > 10) verificationHistory.shift();
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
     } catch (error) {
       return toolError('verify_web', error);
-    }
-  }
-);
-
-// Tool: debug_web
-server.tool(
-  'debug_web',
-  'Debug web application in a headed browser (headless: false) — supports console capture, JS evaluation, and pause-on-failure',
-  {
-    url: z.string().describe('The starting URL to navigate to'),
-    actions: z.array(webActionSchema).describe('Sequence of browser actions to execute'),
-    session_id: z.string().optional().describe('Named session ID for persistent browser context'),
-    pause_on_failure: z.boolean().optional().describe('Keep browser open on first failure for manual inspection'),
-  },
-  async ({ url, actions, session_id, pause_on_failure }) => {
-    try {
-      const result = await debugWeb({ url, actions, session_id, pause_on_failure });
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
-      };
-    } catch (error) {
-      return toolError('debug_web', error);
     }
   }
 );
@@ -108,32 +94,6 @@ server.tool(
       };
     } catch (error) {
       return toolError('verify_local', error);
-    }
-  }
-);
-
-// Tool: generate_report
-server.tool(
-  'generate_report',
-  'Generate a Markdown report from verification results and save it to disk',
-  {
-    title: z.string().describe('Title of the report'),
-    results: z.array(z.any()).describe('Array of verification results (web or local)'),
-    output_path: z.string().optional().describe('File path to save the report (default: reports/report-<timestamp>.md)'),
-  },
-  async ({ title, results, output_path }) => {
-    try {
-      const { filePath, content } = await generateReport({ title, results, output_path });
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: JSON.stringify({ filePath, content }, null, 2),
-          },
-        ],
-      };
-    } catch (error) {
-      return toolError('generate_report', error);
     }
   }
 );
@@ -181,14 +141,15 @@ server.tool(
 // Tool: run_suite
 server.tool(
   'run_suite',
-  'Execute an entire YAML test suite in one call — runs all targets sequentially with variable chaining, auto-retry, and automatic report generation',
+  'Execute an entire YAML test suite in one call — runs all targets sequentially with variable chaining, auto-retry, and automatic report generation. Pass compare: true to auto-compare against the previous cached run.',
   {
     config_path: z.string().describe('Path to the YAML config file'),
     output_path: z.string().optional().describe('Custom report output path'),
+    compare: z.boolean().optional().describe('Compare results against previous cached run and include regression diff in output'),
   },
-  async ({ config_path, output_path }) => {
+  async ({ config_path, output_path, compare }) => {
     try {
-      const result = await runSuite({ config_path, output_path });
+      const result = await runSuite({ config_path, output_path, compare });
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
@@ -198,67 +159,187 @@ server.tool(
   }
 );
 
-// Tool: load_config
+// Tool: generate_report
 server.tool(
-  'load_config',
-  'Load and parse a YAML configuration file for function-check',
+  'generate_report',
+  'Generate a Markdown report from verification results and save it to disk',
   {
-    config_path: z.string().describe('Path to the YAML config file'),
+    title: z.string().describe('Title of the report'),
+    results: z.array(z.any()).describe('Array of verification results (web or local)'),
+    output_path: z.string().optional().describe('File path to save the report (default: reports/report-<timestamp>.md)'),
   },
-  async ({ config_path }) => {
+  async ({ title, results, output_path }) => {
     try {
-      const config = await loadConfig(config_path);
+      const { filePath, content } = await generateReport({ title, results, output_path });
       return {
-        content: [{ type: 'text' as const, text: JSON.stringify(config, null, 2) }],
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify({ filePath, content }, null, 2),
+          },
+        ],
       };
     } catch (error) {
-      return toolError('load_config', error);
+      return toolError('generate_report', error);
     }
   }
 );
 
-// Tool: compare_results
+// Tool: discover
 server.tool(
-  'compare_results',
-  'Compare current verification results against a previously cached run — identifies regressions, new failures, and fixed tests',
+  'discover',
+  'Introspect a URL and return structured testable elements — extracts forms, buttons, links, inputs, navigation, interactive components, and page metadata for web pages; probes common API endpoints for APIs',
   {
-    current_results: z.array(z.any()).describe('Array of SuiteTargetResult objects from the current run'),
-    suite_id: z.string().optional().describe('Suite identifier used to locate cached results (default: "default")'),
+    url: z.string().describe('The URL to introspect'),
+    type: z.enum(['web', 'api']).optional().describe('Force discovery type — auto-detected when omitted'),
   },
-  async ({ current_results, suite_id }) => {
+  async ({ url, type }) => {
     try {
-      const output = await compareResultsTool({
-        current_results: current_results as Parameters<typeof compareResultsTool>[0]['current_results'],
-        suite_id,
-      });
+      const result = await discover({ url, type });
       return {
-        content: [{ type: 'text' as const, text: JSON.stringify(output, null, 2) }],
+        content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
     } catch (error) {
-      return toolError('compare_results', error);
+      return toolError('discover', error);
     }
   }
 );
 
-// Tool: plan_verification
+// Tool: verify_ws
 server.tool(
-  'plan_verification',
-  'Generate a structured verification plan from a natural language description — produces concrete steps ready to pass to verify_web, verify_http, or verify_local',
+  'verify_ws',
+  'Verify WebSocket endpoints — connect, send messages, and assert expected responses with latency measurement',
   {
-    description: z.string().describe('Natural language description of what to verify (e.g. "test login flow", "verify the /users API returns 200")'),
-    target_url: z.string().optional().describe('URL of the web page or API endpoint to verify'),
-    target_command: z.string().optional().describe('Shell command to verify (for local targets)'),
-    target_type: z.enum(['web', 'http', 'local']).optional().describe('Force a specific target type — inferred from description when omitted'),
+    url: z.string().describe('WebSocket URL (ws:// or wss://)'),
+    messages: z.array(z.object({
+      send: z.string().describe('Message to send'),
+      expect: z.string().optional().describe('Expected substring in the response'),
+      timeout: z.number().optional().describe('Per-message response timeout in ms (default: 5000)'),
+    })).optional().describe('Sequence of messages to send and expected responses'),
+    headers: z.record(z.string(), z.string()).optional().describe('WebSocket connection headers'),
+    timeout: z.number().optional().describe('Connection timeout in ms (default: 10000)'),
   },
-  async ({ description, target_url, target_command, target_type }) => {
+  async ({ url, messages, headers, timeout }) => {
     try {
-      const plan = planVerification({ description, target_url, target_command, target_type });
+      const result = await verifyWs({ url, messages, headers, timeout });
       return {
-        content: [{ type: 'text' as const, text: JSON.stringify(plan, null, 2) }],
+        content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
     } catch (error) {
-      return toolError('plan_verification', error);
+      return toolError('verify_ws', error);
     }
+  }
+);
+
+// MCP Resource: session://variables
+server.resource(
+  'session-variables',
+  'session://variables',
+  { description: 'Current session variables stored across verify_web / verify_http calls' },
+  () => {
+    const vars = Object.fromEntries(getAllVariables());
+    return {
+      contents: [{
+        uri: 'session://variables',
+        mimeType: 'application/json',
+        text: JSON.stringify(vars, null, 2),
+      }],
+    };
+  }
+);
+
+// MCP Resource: session://history
+server.resource(
+  'session-history',
+  'session://history',
+  { description: 'Last 10 verification results from this session' },
+  () => {
+    return {
+      contents: [{
+        uri: 'session://history',
+        mimeType: 'application/json',
+        text: JSON.stringify(verificationHistory, null, 2),
+      }],
+    };
+  }
+);
+
+// MCP Resource: config://schema
+server.resource(
+  'config-schema',
+  'config://schema',
+  { description: 'YAML config schema documentation for function-check test suites' },
+  () => {
+    const schema = `# function-check YAML Config Schema
+
+## Top-level fields
+- name: string               # Suite name (required)
+- targets: Target[]          # List of targets to verify (required)
+
+## Target fields (all targets)
+- type: 'web' | 'http' | 'local'  # Target type (required)
+- name: string                     # Target name (required)
+- timeout: number                  # Timeout in ms (optional)
+- retries: number                  # Retry count on failure (optional)
+- retry_delay: number              # Base retry delay ms (optional)
+- skip_if: string                  # Skip if variable expression is truthy (optional)
+- run_if: string                   # Run only if variable expression is truthy (optional)
+- group: string                    # Group name for filtering (optional)
+- depends_on: string[]             # Wait for these target names to complete first (optional)
+- on_failure: 'skip_rest' | 'continue' | 'abort'  # Failure behavior (optional)
+
+## Web target fields (type: web)
+- url: string                      # Starting URL (required)
+- actions: WebAction[]             # Browser action sequence (required)
+- session_id: string               # Named browser session for persistence (optional)
+- pause_on_failure: boolean        # Stop on first failure (optional)
+- headed: boolean                  # Show browser window (optional)
+- record_video: boolean            # Record video on failure (optional)
+- network: 'slow-3g' | 'fast-3g' | 'offline'  # Network throttling (optional)
+- device: string                   # Playwright device name for emulation (optional)
+
+## WebAction types
+- navigate: { url }                # Navigate to URL
+- click: { selector }              # Click element
+- fill: { selector, value }        # Fill input with value
+- screenshot: { name }             # Save screenshot
+- check_text: { selector, expected }  # Assert element text contains expected
+- check_visible: { selector }      # Assert element is visible
+- wait: { selector, timeout }      # Wait for element to appear
+- snapshot:                        # Capture accessibility tree
+- mock_route: { pattern, status, body, headers }  # Mock network requests
+- clear_mocks:                     # Clear all network mocks
+- console_log: { timeout }         # Capture browser console output
+- evaluate: { script }             # Run arbitrary JS in page context
+- visual_compare: { name, threshold }  # Visual regression comparison
+- a11y_audit:                      # WCAG accessibility audit
+- performance:                     # Collect Core Web Vitals and timing
+- wait_stable: { timeout }         # Wait for network idle + DOM stable
+
+## HTTP target fields (type: http)
+- url: string                      # Request URL (required)
+- method: GET | POST | PUT | PATCH | DELETE  # HTTP method (default: GET)
+- headers: Record<string, string>  # Request headers (optional)
+- body: any                        # Request body, auto-JSON-serialized (optional)
+- assert: { status, headers, json, body_contains }  # Assertions (optional)
+- extract: Record<string, string>  # Extract values: { varName: "$.json.path" } (optional)
+
+## Local target fields (type: local)
+- command: string                  # Shell command to run (required)
+- expected_exit_code: number       # Expected exit code (default: 0)
+- expected_output: string          # Expected substring in stdout (optional)
+- cwd: string                      # Working directory (optional)
+
+## Variable substitution
+Use \${variable_name} syntax in any string field to reference extracted variables.
+`;
+    return {
+      contents: [{
+        uri: 'config://schema',
+        mimeType: 'text/markdown',
+        text: schema,
+      }],
+    };
   }
 );
 

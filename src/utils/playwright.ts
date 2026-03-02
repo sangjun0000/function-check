@@ -1,14 +1,17 @@
-import { chromium, Browser, Page } from 'playwright';
+import { chromium, Browser, Page, devices } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WebAction, ActionResult } from '../types.js';
 import { getOrCreateSession } from './browser-session.js';
+import { defaultConfig } from './config.js';
+import { saveBaseline, compareScreenshot } from './visual-regression.js';
+import { auditAccessibility } from './accessibility-checker.js';
+import { collectPerformanceMetrics } from './performance-collector.js';
 
-const SCREENSHOTS_DIR = 'screenshots';
 const DEFAULT_TIMEOUT = 5000;
 
 async function ensureScreenshotsDir(): Promise<void> {
-  await mkdir(SCREENSHOTS_DIR, { recursive: true });
+  await mkdir(defaultConfig.screenshotsDir, { recursive: true });
 }
 
 export async function executeAction(page: Page, action: WebAction, baseUrl: string): Promise<ActionResult> {
@@ -46,9 +49,7 @@ export async function executeAction(page: Page, action: WebAction, baseUrl: stri
           return { action, success: false, message: 'fill action requires a selector', duration: Date.now() - startTime };
         }
         const locator = page.locator(action.selector).first();
-        await locator.click();
-        await locator.fill('');
-        await locator.pressSequentially(action.value ?? '', { delay: 30 });
+        await locator.fill(action.value ?? '');
         return {
           action,
           success: true,
@@ -62,7 +63,7 @@ export async function executeAction(page: Page, action: WebAction, baseUrl: stri
         const name = action.name ?? 'screenshot';
         const timestamp = Date.now();
         const filename = `${name}-${timestamp}.png`;
-        const screenshotPath = join(SCREENSHOTS_DIR, filename);
+        const screenshotPath = join(defaultConfig.screenshotsDir, filename);
         await page.screenshot({ path: screenshotPath });
         return {
           action,
@@ -170,7 +171,7 @@ export async function executeAction(page: Page, action: WebAction, baseUrl: stri
           messages.push(`[${msg.type()}] ${msg.text()}`);
         page.on('console', handler);
         // Wait briefly to collect any pending messages
-        await page.waitForTimeout(action.timeout ?? 500);
+        await new Promise<void>((resolve) => setTimeout(resolve, action.timeout ?? 500));
         page.off('console', handler);
         return {
           action,
@@ -190,6 +191,86 @@ export async function executeAction(page: Page, action: WebAction, baseUrl: stri
           action,
           success: true,
           message: JSON.stringify(evalResult),
+          duration: Date.now() - startTime,
+        };
+      }
+
+      // Visual regression: compare or save baseline
+      case 'visual_compare': {
+        if (!action.name) {
+          return { action, success: false, message: 'visual_compare action requires a name', duration: Date.now() - startTime };
+        }
+        const screenshotBuffer = await page.screenshot();
+        const threshold = action.threshold ?? 0.1;
+        const diffResult = await compareScreenshot(action.name, screenshotBuffer, threshold);
+        if (diffResult.error?.includes('No baseline found')) {
+          await saveBaseline(action.name, screenshotBuffer);
+          return {
+            action,
+            success: true,
+            message: `Baseline saved for "${action.name}" (first run)`,
+            duration: Date.now() - startTime,
+          };
+        }
+        return {
+          action,
+          success: diffResult.passed,
+          message: diffResult.message ?? (diffResult.error ?? 'Visual comparison complete'),
+          duration: Date.now() - startTime,
+        };
+      }
+
+      // Accessibility audit
+      case 'a11y_audit': {
+        const auditResult = await auditAccessibility(page);
+        const violationLines = auditResult.violations.map(
+          (v) => `[${v.severity}] ${v.id}: ${v.description} (${v.selector})`
+        ).join('\n');
+        const summary = `A11y audit: ${auditResult.summary.total} violation(s) — critical: ${auditResult.summary.critical}, serious: ${auditResult.summary.serious}, moderate: ${auditResult.summary.moderate}, minor: ${auditResult.summary.minor}${violationLines ? '\n' + violationLines : ''}`;
+        return {
+          action,
+          success: auditResult.passed,
+          message: summary,
+          duration: Date.now() - startTime,
+        };
+      }
+
+      // Performance metrics collection
+      case 'performance': {
+        const metrics = await collectPerformanceMetrics(page);
+        return {
+          action,
+          success: true,
+          message: JSON.stringify(metrics, null, 2),
+          duration: Date.now() - startTime,
+        };
+      }
+
+      // Wait for network idle + DOM stable
+      case 'wait_stable': {
+        const timeout = action.timeout ?? 10000;
+        await page.waitForLoadState('networkidle', { timeout });
+        await page.evaluate((stableMs: number) => {
+          return new Promise<void>((resolve) => {
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            const observer = new MutationObserver(() => {
+              if (timer) clearTimeout(timer);
+              timer = setTimeout(() => {
+                observer.disconnect();
+                resolve();
+              }, stableMs);
+            });
+            observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+            timer = setTimeout(() => {
+              observer.disconnect();
+              resolve();
+            }, stableMs);
+          });
+        }, 300);
+        return {
+          action,
+          success: true,
+          message: 'Page is stable (network idle + DOM stable)',
           duration: Date.now() - startTime,
         };
       }
@@ -215,6 +296,45 @@ export async function executeAction(page: Page, action: WebAction, baseUrl: stri
   }
 }
 
+type NetworkThrottlePreset = 'slow-3g' | 'fast-3g' | 'offline';
+
+interface NetworkConditions {
+  downloadThroughput: number;
+  uploadThroughput: number;
+  latency: number;
+  offline?: boolean;
+}
+
+const NETWORK_PRESETS: Record<NetworkThrottlePreset, NetworkConditions> = {
+  'slow-3g': {
+    downloadThroughput: (500 * 1024) / 8,
+    uploadThroughput: (500 * 1024) / 8,
+    latency: 400,
+  },
+  'fast-3g': {
+    downloadThroughput: (1.6 * 1024 * 1024) / 8,
+    uploadThroughput: (768 * 1024) / 8,
+    latency: 150,
+  },
+  'offline': {
+    downloadThroughput: 0,
+    uploadThroughput: 0,
+    latency: 0,
+    offline: true,
+  },
+};
+
+async function applyNetworkThrottle(page: Page, preset: NetworkThrottlePreset): Promise<void> {
+  const conditions = NETWORK_PRESETS[preset];
+  const client = await page.context().newCDPSession(page);
+  await client.send('Network.emulateNetworkConditions', {
+    offline: conditions.offline ?? false,
+    downloadThroughput: conditions.downloadThroughput,
+    uploadThroughput: conditions.uploadThroughput,
+    latency: conditions.latency,
+  });
+}
+
 export async function runActions(
   baseUrl: string,
   actions: WebAction[],
@@ -222,16 +342,21 @@ export async function runActions(
     session_id?: string;
     pause_on_failure?: boolean;
     headless?: boolean;
+    network?: NetworkThrottlePreset;
+    device?: string;
+    record_video?: boolean;
   } = {}
 ): Promise<{
   browser?: Browser;
   results: ActionResult[];
+  videoPath?: string;
 }> {
-  const { session_id, pause_on_failure = false, headless = true } = options;
+  const { session_id, pause_on_failure = false, headless = true, network, device, record_video = false } = options;
 
-  // Task #2: Use named session if session_id provided
+  // Task #2: Use named session if session_id provided (video not supported with named sessions)
   if (session_id) {
     const { page } = await getOrCreateSession(session_id, undefined, headless);
+    if (network) await applyNetworkThrottle(page, network);
     const results: ActionResult[] = [];
     for (const action of actions) {
       const result = await executeAction(page, action, baseUrl);
@@ -244,7 +369,19 @@ export async function runActions(
 
   // Default: ephemeral browser
   const browser = await chromium.launch({ headless });
-  const page = await browser.newPage();
+
+  // Build context options (device emulation + video recording)
+  const deviceConfig = device && devices[device] ? devices[device] : null;
+  const contextOptions = {
+    ...(deviceConfig ? { viewport: deviceConfig.viewport, userAgent: deviceConfig.userAgent } : {}),
+    ...(record_video ? { recordVideo: { dir: 'videos', size: { width: 1280, height: 720 } } } : {}),
+  };
+  const context = await browser.newContext(contextOptions);
+  const page = await context.newPage();
+
+  // Apply network throttling if specified
+  if (network) await applyNetworkThrottle(page, network);
+
   const results: ActionResult[] = [];
 
   for (const action of actions) {
@@ -253,5 +390,28 @@ export async function runActions(
     if (pause_on_failure && !result.success) break;
   }
 
-  return { browser, results };
+  let videoPath: string | undefined;
+  if (record_video) {
+    const hasFailed = results.some((r) => !r.success);
+    const video = page.video();
+    await context.close(); // must close context before accessing video path
+    if (video) {
+      if (hasFailed) {
+        videoPath = await video.path();
+      } else {
+        // Delete video if all passed (save disk space)
+        try {
+          const savedPath = await video.path();
+          const { unlink } = await import('node:fs/promises');
+          await unlink(savedPath).catch(() => {});
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    }
+  } else {
+    await context.close();
+  }
+
+  return { browser, results, videoPath };
 }

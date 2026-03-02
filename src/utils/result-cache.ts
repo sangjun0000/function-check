@@ -1,8 +1,7 @@
 import { mkdir, writeFile, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { CacheEntry, ResultDiff, SuiteTargetResult } from '../types.js';
-
-const CACHE_DIR = '.function-check/cache';
+import type { CacheEntry, ResultDiff, RegressionInfo, SuiteTargetResult } from '../types.js';
+import { defaultConfig } from './config.js';
 
 function isSuiteTargetResult(item: unknown): item is SuiteTargetResult {
   return (
@@ -17,7 +16,7 @@ function isSuiteTargetResult(item: unknown): item is SuiteTargetResult {
 }
 
 export async function saveResult(suiteId: string, results: unknown[]): Promise<void> {
-  const dir = join(CACHE_DIR, suiteId);
+  const dir = join(defaultConfig.cacheDir, suiteId);
   await mkdir(dir, { recursive: true });
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').split('Z')[0];
@@ -32,7 +31,7 @@ export async function saveResult(suiteId: string, results: unknown[]): Promise<v
 }
 
 export async function loadPreviousResult(suiteId: string): Promise<CacheEntry | null> {
-  const dir = join(CACHE_DIR, suiteId);
+  const dir = join(defaultConfig.cacheDir, suiteId);
   try {
     const files = await readdir(dir);
     const jsonFiles = files.filter((f) => f.endsWith('.json')).sort();
@@ -60,7 +59,7 @@ export function compareResults(previous: CacheEntry, current: SuiteTargetResult[
 
   const newFailures: SuiteTargetResult[] = [];
   const fixedTests: SuiteTargetResult[] = [];
-  const regressions = [];
+  const regressions: RegressionInfo[] = [];
   const unchanged: SuiteTargetResult[] = [];
 
   for (const curr of current) {

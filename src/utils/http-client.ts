@@ -1,10 +1,58 @@
 import { JSONPath } from 'jsonpath-plus';
+// AJV v8 exports a CJS module; use createRequire for correct instantiation under Node16 ESM
+import { createRequire } from 'node:module';
+const _require = createRequire(import.meta.url);
+// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+const AjvClass = _require('ajv');
 import type { HttpAssertions, AssertionDetail, HttpVerifyResult } from '../types.js';
+import { defaultConfig } from './config.js';
 
-const DEFAULT_TIMEOUT = 30000;
+// eslint-disable-next-line @typescript-eslint/no-unsafe-call
+const ajv = new AjvClass();
+
+const DEFAULT_TIMEOUT = defaultConfig.defaultHttpTimeoutMs;
 const DEFAULT_RETRIES = 0;
 const DEFAULT_RETRY_DELAY = 1000;
 const BODY_TRUNCATE_LENGTH = 5000;
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return a === b;
+  if (typeof a !== typeof b) return false;
+  if (typeof a !== 'object') return false;
+
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqual(a[i], (b as unknown[])[i])) return false;
+    }
+    return true;
+  }
+
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  const aKeys = Object.keys(aObj);
+  const bKeys = Object.keys(bObj);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (!Object.prototype.hasOwnProperty.call(bObj, key)) return false;
+    if (!deepEqual(aObj[key], bObj[key])) return false;
+  }
+  return true;
+}
+
+function isRegexPattern(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('/') && value.lastIndexOf('/') > 0;
+}
+
+function parseRegexPattern(pattern: string): RegExp {
+  const lastSlash = pattern.lastIndexOf('/');
+  const body = pattern.slice(1, lastSlash);
+  const flags = pattern.slice(lastSlash + 1);
+  return new RegExp(body, flags);
+}
 
 interface RequestOptions {
   method: string;
@@ -39,7 +87,10 @@ async function attemptRequest(options: RequestOptions): Promise<AttemptResult> {
 
     if (options.body !== undefined) {
       fetchOptions.body = JSON.stringify(options.body);
-      if (!options.headers?.['content-type'] && !options.headers?.['Content-Type']) {
+      const hasContentType = Object.keys(options.headers ?? {}).some(
+        (k) => k.toLowerCase() === 'content-type'
+      );
+      if (!hasContentType) {
         fetchOptions.headers = {
           'Content-Type': 'application/json',
           ...options.headers,
@@ -102,7 +153,14 @@ function runJsonPathAssertions(
       actual = undefined;
     }
 
-    const passed = JSON.stringify(actual) === JSON.stringify(expected);
+    let passed: boolean;
+    if (isRegexPattern(expected)) {
+      const regex = parseRegexPattern(expected);
+      passed = typeof actual === 'string' ? regex.test(actual) : regex.test(String(actual));
+    } else {
+      passed = deepEqual(actual, expected);
+    }
+
     results.push({ path, expected, actual, passed });
   }
 
@@ -164,6 +222,26 @@ function runAssertions(
 
     const jsonResults = runJsonPathAssertions(parsedBody, assert.json);
     results.push(...jsonResults);
+  }
+
+  // JSON Schema assertion
+  if (assert.schema) {
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(responseBody);
+    } catch {
+      parsedBody = null;
+    }
+
+    const validate = ajv.compile(assert.schema);
+    const valid = validate(parsedBody);
+    const errors = validate.errors;
+    results.push({
+      path: 'schema',
+      expected: assert.schema,
+      actual: valid ? '(valid)' : (errors ? JSON.stringify(errors) : '(invalid)'),
+      passed: valid,
+    });
   }
 
   return results;

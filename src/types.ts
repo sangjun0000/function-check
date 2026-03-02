@@ -1,32 +1,143 @@
+// Discover tool types
+export interface DiscoverParams {
+  url: string;
+  type?: 'web' | 'api';
+}
+
+export interface DiscoveredField {
+  type: string;
+  name: string;
+  id: string;
+  placeholder: string;
+  required: boolean;
+  label: string;
+}
+
+export interface DiscoveredForm {
+  selector: string;
+  id: string;
+  action: string;
+  method: string;
+  fields: DiscoveredField[];
+}
+
+export interface DiscoveredElement {
+  selector: string;
+  text: string;
+  id: string;
+  type?: string;
+  href?: string;
+  role?: string;
+}
+
+export interface DiscoveredNavigation {
+  selector: string;
+  id: string;
+  links: { text: string; href: string; selector: string }[];
+}
+
+export interface ApiDiscoveryResult {
+  path: string;
+  methods: string[];
+  status: number;
+  description: string;
+  schema?: unknown;
+}
+
+export interface PageMetadata {
+  title: string;
+  description: string;
+  headings: { level: number; text: string }[];
+  lang: string;
+}
+
+export interface DiscoverResult {
+  type: 'web' | 'api';
+  url: string;
+  forms: DiscoveredForm[];
+  buttons: DiscoveredElement[];
+  links: DiscoveredElement[];
+  inputs: DiscoveredElement[];
+  navigation: DiscoveredNavigation[];
+  interactiveComponents: DiscoveredElement[];
+  metadata: PageMetadata;
+  endpoints?: ApiDiscoveryResult[];
+}
+
+// Visual regression types
+export interface VisualDiffResult {
+  name: string;
+  passed: boolean;
+  differentPixels: number;
+  totalPixels: number;
+  differencePercentage: number;
+  threshold: number;
+  message?: string;
+  error?: string;
+}
+
+// Accessibility audit types
+export interface A11yViolation {
+  id: string;
+  description: string;
+  severity: 'critical' | 'serious' | 'moderate' | 'minor';
+  selector: string;
+  wcag?: string;
+}
+
+export interface A11yAuditResult {
+  violations: A11yViolation[];
+  summary: { critical: number; serious: number; moderate: number; minor: number; total: number };
+  ariaSnapshot: string;
+  passed: boolean;
+}
+
+// Performance metrics types
+export interface PerformanceMetrics {
+  navigationTiming: {
+    domContentLoaded: number;
+    load: number;
+    ttfb: number;
+  };
+  coreWebVitals: {
+    lcp: number | null;
+    cls: number | null;
+  };
+  resources: {
+    count: number;
+    totalSizeBytes: number;
+  };
+  longTasksCount: number;
+}
+
+// WebSocket verification types
+export interface WsVerifyParams {
+  url: string;
+  messages?: { send: string; expect?: string; timeout?: number }[];
+  headers?: Record<string, string>;
+  timeout?: number;
+}
+
+export interface WsMessageResult {
+  sent: string;
+  received: string;
+  latencyMs: number;
+  matched: boolean;
+}
+
+export interface WsVerifyResult {
+  connected: boolean;
+  messages: WsMessageResult[];
+  success: boolean;
+  error?: string;
+}
+
 // Task #8: Failure advice type
 export interface FailureAdvice {
   possible_causes: string[];
   suggested_actions: string[];
   severity: 'critical' | 'warning' | 'info';
   category: string;
-}
-
-// Task #7: Plan verification types
-export interface PlanVerificationParams {
-  description: string;
-  target_url?: string;
-  target_command?: string;
-  target_type?: 'web' | 'http' | 'local';
-}
-
-export interface PlannedStep {
-  type: 'web' | 'http' | 'local';
-  description: string;
-  action: WebAction | HttpVerifyParams | LocalVerifyParams;
-}
-
-export interface VerificationPlan {
-  description: string;
-  target_type: 'web' | 'http' | 'local';
-  steps: PlannedStep[];
-  estimated_duration: number;
-  confidence_level: 'high' | 'medium' | 'low';
-  notes: string[];
 }
 
 // Web verification action types
@@ -42,7 +153,11 @@ export type WebActionType =
   | 'mock_route'      // Task #3: network mocking
   | 'clear_mocks'     // Task #3: clear all mocks
   | 'console_log'     // Task #10: capture browser console messages
-  | 'evaluate';       // Task #10: run arbitrary JS in page
+  | 'evaluate'        // Task #10: run arbitrary JS in page
+  | 'visual_compare'  // Visual regression comparison
+  | 'a11y_audit'      // Accessibility audit
+  | 'performance'     // Performance metrics collection
+  | 'wait_stable';    // Wait for network idle + DOM stable
 
 export interface WebAction {
   type: WebActionType;
@@ -59,6 +174,11 @@ export interface WebAction {
   headers?: Record<string, string>; // mock response headers
   // evaluate fields (Task #10)
   script?: string;       // JS expression to evaluate
+  // visual_compare fields
+  threshold?: number;    // pixel diff threshold percentage (default: 0.1)
+  // record_video support
+  record_video?: boolean;
+  video_path?: string;   // populated in result when recording enabled
 }
 
 export interface WebVerifyParams {
@@ -66,6 +186,12 @@ export interface WebVerifyParams {
   actions: WebAction[];
   session_id?: string;       // Task #2: named browser session for persistence
   pause_on_failure?: boolean; // Task #10: stop on first failure, keep browser open
+  headed?: boolean;          // Run in headed (non-headless) mode for debugging
+  retries?: number;
+  retry_delay?: number;
+  record_video?: boolean;    // Record video; save only on failure
+  network?: 'slow-3g' | 'fast-3g' | 'offline';
+  device?: string;
 }
 
 export interface ActionResult {
@@ -83,6 +209,7 @@ export interface WebVerifyResult {
   passed: number;
   failed: number;
   advice?: FailureAdvice;
+  videoPath?: string;    // Path to recorded video (only set when record_video=true and failures exist)
 }
 
 // HTTP verification types
@@ -91,6 +218,7 @@ export interface HttpAssertions {
   headers?: Record<string, string>;
   json?: Record<string, unknown>;
   body_contains?: string;
+  schema?: Record<string, unknown>;
 }
 
 export interface AssertionDetail {
@@ -133,6 +261,8 @@ export interface LocalVerifyParams {
   expected_output?: string;
   timeout?: number;
   cwd?: string;
+  retries?: number;
+  retry_delay?: number;
 }
 
 export interface LocalVerifyResult {
@@ -175,6 +305,9 @@ export interface ConfigTarget {
   // retry config
   retries?: number;
   retry_delay?: number;
+  // web session settings
+  session_id?: string;
+  pause_on_failure?: boolean;
   // orchestration (Feature #4)
   skip_if?: string;
   run_if?: string;

@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import type { ReportParams } from '../types.js';
 import { generateReportMarkdown } from '../utils/reporter.js';
 import { collectEnvironmentContext } from '../utils/env-context.js';
+import { defaultConfig } from '../utils/config.js';
 
 export interface GenerateReportParams extends ReportParams {
   previous_results?: unknown[];
@@ -22,7 +23,7 @@ export async function generateReport(params: GenerateReportParams): Promise<{ fi
   });
 
   const timestamp = date.replace(/[:.]/g, '-').replace('T', '_').split('Z')[0];
-  const filePath = output_path ?? join('reports', `report-${timestamp}.md`);
+  const filePath = output_path ?? join(defaultConfig.reportsDir, `report-${timestamp}.md`);
 
   await mkdir(dirname(filePath), { recursive: true });
   await writeFile(filePath, content, 'utf-8');

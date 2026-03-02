@@ -84,6 +84,11 @@ function describeAction(result: WebVerifyResult['results'][number]): string {
     case 'check_text': return `Check text "${action.expected ?? ''}" in ${action.selector ?? ''}`;
     case 'check_visible': return `Check visible: ${action.selector ?? ''}`;
     case 'wait': return `Wait ${action.timeout ?? 0}ms for ${action.selector ?? ''}`;
+    case 'snapshot': return 'Take accessibility tree snapshot';
+    case 'mock_route': return `Mock route "${action.pattern ?? ''}" → ${action.status ?? 200}`;
+    case 'clear_mocks': return 'Clear all route mocks';
+    case 'console_log': return `Capture console messages (${action.timeout ?? 500}ms)`;
+    case 'evaluate': return `Evaluate JS: ${action.script ?? ''}`;
     default: return action.type;
   }
 }

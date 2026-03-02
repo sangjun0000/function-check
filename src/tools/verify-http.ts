@@ -1,5 +1,6 @@
 import { executeHttpRequest } from '../utils/http-client.js';
 import { analyzeFailure } from '../utils/failure-advisor.js';
+import { mergeVariables } from '../utils/session-context.js';
 import type { HttpVerifyParams, HttpVerifyResult } from '../types.js';
 
 export async function verifyHttp(params: HttpVerifyParams): Promise<HttpVerifyResult> {
@@ -14,6 +15,11 @@ export async function verifyHttp(params: HttpVerifyParams): Promise<HttpVerifyRe
     retries: params.retries,
     retry_delay: params.retry_delay,
   });
+
+  // Auto-store extracted variables in session context for cross-tool access
+  if (result.extracted && Object.keys(result.extracted).length > 0) {
+    mergeVariables(result.extracted);
+  }
 
   if (!result.success) {
     const advice = analyzeFailure(result);

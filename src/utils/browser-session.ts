@@ -1,6 +1,5 @@
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
-
-const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+import { defaultConfig } from './config.js';
 
 interface Session {
   browser: Browser;
@@ -10,6 +9,8 @@ interface Session {
 }
 
 const sessions = new Map<string, Session>();
+// Pending creation promises — prevents duplicate browsers for the same ID
+const pendingCreations = new Map<string, Promise<{ page: Page; isNew: boolean }>>();
 
 async function closeSession(id: string): Promise<void> {
   const session = sessions.get(id);
@@ -32,7 +33,7 @@ function resetIdleTimer(id: string, idleTimeoutMs: number): void {
 
 export async function getOrCreateSession(
   id: string,
-  idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
+  idleTimeoutMs = defaultConfig.sessionIdleTimeoutMs,
   headless = true
 ): Promise<{ page: Page; isNew: boolean }> {
   const existing = sessions.get(id);
@@ -41,14 +42,38 @@ export async function getOrCreateSession(
     return { page: existing.page, isNew: false };
   }
 
-  const browser = await chromium.launch({ headless });
-  const context = await browser.newContext();
-  const page = await context.newPage();
+  // If a creation for this id is already in-flight, wait for it
+  const pending = pendingCreations.get(id);
+  if (pending) {
+    return pending;
+  }
 
-  const idleTimer = setTimeout(() => closeSession(id), idleTimeoutMs);
+  // Enforce browser pool limit
+  if (sessions.size >= defaultConfig.maxBrowserInstances) {
+    throw new Error(
+      `Browser pool limit reached (${defaultConfig.maxBrowserInstances}). ` +
+      `Close an existing session before opening a new one.`
+    );
+  }
 
-  sessions.set(id, { browser, context, page, idleTimer });
-  return { page, isNew: true };
+  const creationPromise = (async (): Promise<{ page: Page; isNew: boolean }> => {
+    const browser = await chromium.launch({ headless });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    const idleTimer = setTimeout(() => closeSession(id), idleTimeoutMs);
+
+    sessions.set(id, { browser, context, page, idleTimer });
+    return { page, isNew: true };
+  })();
+
+  pendingCreations.set(id, creationPromise);
+
+  try {
+    return await creationPromise;
+  } finally {
+    pendingCreations.delete(id);
+  }
 }
 
 export async function destroySession(id: string): Promise<void> {

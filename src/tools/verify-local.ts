@@ -1,6 +1,9 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { analyzeFailure } from '../utils/failure-advisor.js';
+import { withRetry } from '../utils/retry.js';
+import { getAllVariables } from '../utils/session-context.js';
+import { substituteVariables } from '../utils/variables.js';
 import type { LocalVerifyParams, LocalVerifyResult } from '../types.js';
 
 const execAsync = promisify(exec);
@@ -8,15 +11,13 @@ const execAsync = promisify(exec);
 const DEFAULT_TIMEOUT = 30000;
 const DEFAULT_EXIT_CODE = 0;
 
-export async function verifyLocal(params: LocalVerifyParams): Promise<LocalVerifyResult> {
-  const {
-    command,
-    expected_exit_code = DEFAULT_EXIT_CODE,
-    expected_output,
-    timeout = DEFAULT_TIMEOUT,
-    cwd,
-  } = params;
-
+async function runCommand(
+  command: string,
+  expected_exit_code: number,
+  expected_output: string | undefined,
+  timeout: number,
+  cwd: string | undefined
+): Promise<LocalVerifyResult> {
   const startTime = Date.now();
 
   // eslint-disable-next-line no-useless-assignment
@@ -117,4 +118,32 @@ export async function verifyLocal(params: LocalVerifyParams): Promise<LocalVerif
   }
 
   return result;
+}
+
+export async function verifyLocal(params: LocalVerifyParams): Promise<LocalVerifyResult> {
+  const {
+    command: rawCommand,
+    expected_exit_code = DEFAULT_EXIT_CODE,
+    expected_output,
+    timeout = DEFAULT_TIMEOUT,
+    cwd,
+    retries = 0,
+    retry_delay = 1000,
+  } = params;
+
+  // Apply session context variables via template substitution
+  const sessionVars = new Map(
+    [...getAllVariables().entries()].map(([k, v]) => [k, String(v)])
+  );
+  const command = substituteVariables(rawCommand, sessionVars) as string;
+
+  return withRetry(
+    () => runCommand(command, expected_exit_code, expected_output, timeout, cwd),
+    {
+      retries,
+      delay: retry_delay,
+      // Retry only on non-zero exit code (excludes timeout and command-not-found which are permanent)
+      shouldRetry: (r) => !r.success && r.exitCode !== null,
+    }
+  );
 }
