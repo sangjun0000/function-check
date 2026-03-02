@@ -34,16 +34,14 @@ vi.mock('../utils/result-cache.js', () => ({
 
 import { readFile } from 'node:fs/promises';
 import { verifyLocal } from './verify-local.js';
-import { verifyWeb } from './verify-web.js';
 import { verifyHttp } from './verify-http.js';
 import { generateReport } from './generate-report.js';
 import { loadPreviousResult, saveResult, compareResults } from '../utils/result-cache.js';
 import { runSuite } from './run-suite.js';
-import type { LocalVerifyResult, WebVerifyResult } from '../types.js';
+import type { LocalVerifyResult } from '../types.js';
 
 const mockReadFile = vi.mocked(readFile);
 const mockVerifyLocal = vi.mocked(verifyLocal);
-const mockVerifyWeb = vi.mocked(verifyWeb);
 const mockLoadPreviousResult = vi.mocked(loadPreviousResult);
 const mockSaveResult = vi.mocked(saveResult);
 const mockCompareResults = vi.mocked(compareResults);
@@ -57,16 +55,6 @@ function makeLocalResult(success: boolean, message = 'ok'): LocalVerifyResult {
     duration: 50,
     success,
     message,
-  };
-}
-
-function makeWebResult(success: boolean): WebVerifyResult {
-  return {
-    url: 'http://example.com',
-    results: [],
-    totalActions: 1,
-    passed: success ? 1 : 0,
-    failed: success ? 0 : 1,
   };
 }
 

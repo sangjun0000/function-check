@@ -15,12 +15,6 @@ vi.mock('playwright', () => {
   };
 });
 
-// We need to test with a fresh module to reset singleton state between tests.
-// Import after mock so we can re-import with vi.resetModules.
-import { chromium } from 'playwright';
-
-const mockChromium = vi.mocked(chromium);
-
 // Helper: re-import browser-session with fresh module state
 async function freshImport() {
   vi.resetModules();
