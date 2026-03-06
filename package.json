@@ -1,5 +1,5 @@
 {
-  "name": "function-check",
+  "name": "@sangjunsama/function-check",
   "version": "8.0.0",
   "description": "AI-native QA verification platform — comprehensive feature-level testing with site crawling, strict verification, and feature checklist reports",
   "type": "module",
@@ -17,6 +17,23 @@
     "jsonpath-plus": "^10.4.0",
     "playwright": "latest",
     "yaml": "latest"
+  },
+  "files": [
+    "build",
+    "README.md"
+  ],
+  "keywords": [
+    "mcp",
+    "testing",
+    "qa",
+    "verification",
+    "playwright",
+    "function-check"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sangjun0000/function-check.git"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
