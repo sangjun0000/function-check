@@ -2,6 +2,7 @@
 export interface DiscoverParams {
   url: string;
   type?: 'web' | 'api';
+  depth?: number;
 }
 
 export interface DiscoveredField {
@@ -51,6 +52,34 @@ export interface PageMetadata {
   lang: string;
 }
 
+// Feature checklist item — the core output of discover
+export interface FeatureChecklistItem {
+  id: number;
+  feature: string;
+  page: string;
+  type: 'page_load' | 'form' | 'button' | 'link' | 'interactive' | 'api_endpoint';
+  selector?: string;
+  status: 'pending' | 'pass' | 'fail' | 'skip';
+  error?: string;
+  duration?: number;
+  details?: Record<string, unknown>;
+}
+
+// Discovered page — one page's full discovery result
+export interface DiscoveredPage {
+  url: string;
+  httpStatus: number;
+  depth: number;
+  forms: DiscoveredForm[];
+  buttons: DiscoveredElement[];
+  links: DiscoveredElement[];
+  inputs: DiscoveredElement[];
+  navigation: DiscoveredNavigation[];
+  interactiveComponents: DiscoveredElement[];
+  metadata: PageMetadata;
+  error?: string;
+}
+
 export interface DiscoverResult {
   type: 'web' | 'api';
   url: string;
@@ -62,6 +91,11 @@ export interface DiscoverResult {
   interactiveComponents: DiscoveredElement[];
   metadata: PageMetadata;
   endpoints?: ApiDiscoveryResult[];
+  // v8: site-wide discovery
+  pages?: DiscoveredPage[];
+  checklist?: FeatureChecklistItem[];
+  totalPages?: number;
+  totalFeatures?: number;
 }
 
 // Visual regression types

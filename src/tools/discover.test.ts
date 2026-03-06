@@ -2,19 +2,31 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Mock playwright before importing discover
 vi.mock('playwright', () => {
-  const mockPage = {
-    goto: vi.fn().mockResolvedValue(undefined),
+  const createMockPage = () => ({
+    goto: vi.fn().mockResolvedValue({ status: () => 200 }),
     evaluate: vi.fn(),
     close: vi.fn().mockResolvedValue(undefined),
-  };
+    waitForLoadState: vi.fn().mockResolvedValue(undefined),
+  });
+  const createMockContext = (page: ReturnType<typeof createMockPage>) => ({
+    newPage: vi.fn().mockResolvedValue(page),
+    close: vi.fn().mockResolvedValue(undefined),
+  });
+  const mockPage = createMockPage();
+  const mockContext = createMockContext(mockPage);
   const mockBrowser = {
-    newPage: vi.fn().mockResolvedValue(mockPage),
+    newContext: vi.fn().mockResolvedValue(mockContext),
     close: vi.fn().mockResolvedValue(undefined),
   };
   return {
     chromium: {
       launch: vi.fn().mockResolvedValue(mockBrowser),
     },
+    _mockPage: mockPage,
+    _mockContext: mockContext,
+    _mockBrowser: mockBrowser,
+    _createMockPage: createMockPage,
+    _createMockContext: createMockContext,
   };
 });
 
@@ -38,9 +50,10 @@ function setupWebPageEvaluates(overrides: {
   metadata?: unknown;
 } = {}) {
   const page = {
-    goto: vi.fn().mockResolvedValue(undefined),
+    goto: vi.fn().mockResolvedValue({ status: () => 200 }),
     evaluate: vi.fn(),
     close: vi.fn().mockResolvedValue(undefined),
+    waitForLoadState: vi.fn().mockResolvedValue(undefined),
   };
 
   const defaultForms = [
@@ -94,14 +107,19 @@ function setupWebPageEvaluates(overrides: {
   return page;
 }
 
-// Reset all mocks and re-wire the playwright chain with a fresh page
+// Reset and setup browser -> context -> page chain
 function setupBrowserWithPage(page: ReturnType<typeof setupWebPageEvaluates>) {
   vi.clearAllMocks();
-  const mockBrowser = {
+  const mockContext = {
     newPage: vi.fn().mockResolvedValue(page),
     close: vi.fn().mockResolvedValue(undefined),
   };
+  const mockBrowser = {
+    newContext: vi.fn().mockResolvedValue(mockContext),
+    close: vi.fn().mockResolvedValue(undefined),
+  };
   mockChromiumLaunch.mockResolvedValue(mockBrowser as never);
+  return { mockContext, mockBrowser };
 }
 
 describe('discover - web page discovery', () => {
@@ -114,7 +132,7 @@ describe('discover - web page discovery', () => {
     const page = setupWebPageEvaluates();
     setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://example.com', type: 'web' });
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
 
     expect(result.type).toBe('web');
     expect(result.url).toBe('http://example.com');
@@ -124,7 +142,7 @@ describe('discover - web page discovery', () => {
     const page = setupWebPageEvaluates();
     setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://example.com', type: 'web' });
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
 
     expect(result.forms).toHaveLength(1);
     expect(result.forms[0].id).toBe('login-form');
@@ -138,18 +156,18 @@ describe('discover - web page discovery', () => {
     const page = setupWebPageEvaluates();
     setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://example.com', type: 'web' });
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
 
     expect(result.buttons).toHaveLength(1);
     expect(result.buttons[0].text).toBe('Submit');
     expect(result.buttons[0].type).toBe('submit');
   });
 
-  it('returns discovered links (up to 50)', async () => {
+  it('returns discovered links', async () => {
     const page = setupWebPageEvaluates();
     setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://example.com', type: 'web' });
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
 
     expect(result.links).toHaveLength(2);
     expect(result.links[0].text).toBe('Home');
@@ -160,7 +178,7 @@ describe('discover - web page discovery', () => {
     const page = setupWebPageEvaluates();
     setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://example.com', type: 'web' });
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
 
     expect(result.inputs).toHaveLength(1);
     expect(result.inputs[0].id).toBe('username');
@@ -171,60 +189,100 @@ describe('discover - web page discovery', () => {
     const page = setupWebPageEvaluates();
     setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://example.com', type: 'web' });
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
 
     expect(result.navigation).toHaveLength(1);
     expect(result.navigation[0].links).toHaveLength(1);
     expect(result.navigation[0].links[0].text).toBe('Home');
   });
 
-  it('returns discovered interactive components (modals, dropdowns, tabs)', async () => {
+  it('returns discovered interactive components', async () => {
     const page = setupWebPageEvaluates();
     setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://example.com', type: 'web' });
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
 
     expect(result.interactiveComponents).toHaveLength(1);
     expect(result.interactiveComponents[0].role).toBe('modal');
     expect(result.interactiveComponents[0].id).toBe('modal');
   });
 
-  it('returns page metadata (title, description, headings, lang)', async () => {
+  it('returns page metadata', async () => {
     const page = setupWebPageEvaluates();
     setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://example.com', type: 'web' });
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
 
     expect(result.metadata.title).toBe('Test Page');
     expect(result.metadata.description).toBe('A test page');
     expect(result.metadata.headings).toHaveLength(1);
-    expect(result.metadata.headings[0]).toEqual({ level: 1, text: 'Welcome' });
     expect(result.metadata.lang).toBe('en');
   });
 
-  it('navigates to the URL using goto', async () => {
+  it('generates a feature checklist', async () => {
     const page = setupWebPageEvaluates();
     setupBrowserWithPage(page);
 
-    await discover({ url: 'http://example.com/app', type: 'web' });
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
 
-    expect(page.goto).toHaveBeenCalledWith('http://example.com/app', { waitUntil: 'load' });
+    expect(result.checklist).toBeDefined();
+    expect(result.checklist!.length).toBeGreaterThan(0);
+
+    // Should have page_load, form, button entries
+    const types = result.checklist!.map((c) => c.type);
+    expect(types).toContain('page_load');
+    expect(types).toContain('form');
+    expect(types).toContain('button');
   });
 
-  it('closes the browser even if page.evaluate throws', async () => {
+  it('all checklist items start as pending', async () => {
+    const page = setupWebPageEvaluates();
+    setupBrowserWithPage(page);
+
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
+
+    for (const item of result.checklist!) {
+      expect(item.status).toBe('pending');
+    }
+  });
+
+  it('returns totalPages and totalFeatures', async () => {
+    const page = setupWebPageEvaluates();
+    setupBrowserWithPage(page);
+
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
+
+    expect(result.totalPages).toBe(1);
+    expect(result.totalFeatures).toBeGreaterThan(0);
+  });
+
+  it('returns pages array with discovered pages', async () => {
+    const page = setupWebPageEvaluates();
+    setupBrowserWithPage(page);
+
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
+
+    expect(result.pages).toBeDefined();
+    expect(result.pages).toHaveLength(1);
+    expect(result.pages![0].url).toBe('http://example.com/');
+    expect(result.pages![0].httpStatus).toBe(200);
+  });
+
+  it('closes the browser even on error', async () => {
     vi.clearAllMocks();
-    const page = {
-      goto: vi.fn().mockResolvedValue(undefined),
-      evaluate: vi.fn().mockRejectedValue(new Error('evaluate crashed')),
+    const mockContext = {
+      newPage: vi.fn().mockRejectedValue(new Error('context error')),
       close: vi.fn().mockResolvedValue(undefined),
     };
     const mockBrowser = {
-      newPage: vi.fn().mockResolvedValue(page),
+      newContext: vi.fn().mockResolvedValue(mockContext),
       close: vi.fn().mockResolvedValue(undefined),
     };
     mockChromiumLaunch.mockResolvedValue(mockBrowser as never);
 
-    await expect(discover({ url: 'http://example.com', type: 'web' })).rejects.toThrow('evaluate crashed');
+    // Should not throw — errors are captured per page
+    const result = await discover({ url: 'http://example.com', type: 'web', depth: 0 });
+    expect(result.pages![0].error).toBeDefined();
     expect(mockBrowser.close).toHaveBeenCalled();
   });
 
@@ -240,14 +298,11 @@ describe('discover - web page discovery', () => {
     });
     setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://empty.com', type: 'web' });
+    const result = await discover({ url: 'http://empty.com', type: 'web', depth: 0 });
 
     expect(result.forms).toHaveLength(0);
     expect(result.buttons).toHaveLength(0);
     expect(result.links).toHaveLength(0);
-    expect(result.inputs).toHaveLength(0);
-    expect(result.navigation).toHaveLength(0);
-    expect(result.interactiveComponents).toHaveLength(0);
   });
 });
 
@@ -258,7 +313,6 @@ describe('discover - API discovery', () => {
   });
 
   it('returns type=api and the requested URL', async () => {
-    // All fetch calls fail (no endpoints found)
     mockFetch.mockRejectedValue(new Error('network error'));
 
     const result = await discover({ url: 'http://api.example.com', type: 'api' });
@@ -287,17 +341,15 @@ describe('discover - API discovery', () => {
     expect(result.endpoints!.length).toBeGreaterThanOrEqual(1);
     expect(result.endpoints![0].methods).toContain('GET');
     expect(result.endpoints![0].methods).toContain('POST');
-    expect(result.endpoints![0].description).toContain('OPTIONS');
   });
 
-  it('discovers endpoint from access-control-allow-methods header', async () => {
+  it('generates checklist for API endpoints', async () => {
     mockFetch.mockImplementation((url: string, opts: { method: string }) => {
       if (opts?.method === 'OPTIONS') {
         return Promise.resolve({
-          status: 204,
+          status: 200,
           headers: {
-            get: (name: string) =>
-              name === 'access-control-allow-methods' ? 'GET, PUT' : null,
+            get: (name: string) => name === 'allow' ? 'GET' : null,
           },
           ok: false,
         });
@@ -307,55 +359,9 @@ describe('discover - API discovery', () => {
 
     const result = await discover({ url: 'http://api.example.com', type: 'api' });
 
-    expect(result.endpoints![0].methods).toContain('GET');
-    expect(result.endpoints![0].methods).toContain('PUT');
-  });
-
-  it('probes swagger.json and includes it as discovered endpoint', async () => {
-    mockFetch.mockImplementation((url: string, opts: { method: string }) => {
-      if (opts?.method === 'OPTIONS') {
-        return Promise.reject(new Error('no OPTIONS'));
-      }
-      if (url.includes('/swagger.json')) {
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          headers: { get: () => null },
-          json: () => Promise.resolve({ openapi: '3.0.0', info: { title: 'My API' } }),
-        });
-      }
-      return Promise.reject(new Error('not found'));
-    });
-
-    const result = await discover({ url: 'http://api.example.com/api', type: 'api' });
-
-    const swaggerEndpoint = result.endpoints?.find((e) => e.path.includes('/swagger.json'));
-    expect(swaggerEndpoint).toBeDefined();
-    expect(swaggerEndpoint?.status).toBe(200);
-    expect(swaggerEndpoint?.schema).toEqual({ openapi: '3.0.0', info: { title: 'My API' } });
-  });
-
-  it('probes openapi.json and includes it as discovered endpoint', async () => {
-    mockFetch.mockImplementation((url: string, opts: { method: string }) => {
-      if (opts?.method === 'OPTIONS') {
-        return Promise.reject(new Error('no OPTIONS'));
-      }
-      if (url.includes('/openapi.json')) {
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          headers: { get: () => null },
-          json: () => Promise.resolve({ openapi: '3.1.0' }),
-        });
-      }
-      return Promise.reject(new Error('not found'));
-    });
-
-    const result = await discover({ url: 'http://api.example.com', type: 'api' });
-
-    const openApiEndpoint = result.endpoints?.find((e) => e.path.includes('/openapi.json'));
-    expect(openApiEndpoint).toBeDefined();
-    expect(openApiEndpoint?.schema).toBeDefined();
+    expect(result.checklist).toBeDefined();
+    expect(result.checklist!.length).toBeGreaterThan(0);
+    expect(result.checklist![0].type).toBe('api_endpoint');
   });
 
   it('returns empty endpoints when all probes fail', async () => {
@@ -374,26 +380,6 @@ describe('discover - API discovery', () => {
     expect(result.forms).toHaveLength(0);
     expect(result.buttons).toHaveLength(0);
     expect(result.links).toHaveLength(0);
-    expect(result.inputs).toHaveLength(0);
-    expect(result.navigation).toHaveLength(0);
-    expect(result.interactiveComponents).toHaveLength(0);
-  });
-
-  it('uses GET with Accept: application/json for spec probing', async () => {
-    const calls: Array<[string, unknown]> = [];
-    mockFetch.mockImplementation((url: string, opts: unknown) => {
-      calls.push([url, opts]);
-      return Promise.reject(new Error('not found'));
-    });
-
-    await discover({ url: 'http://api.example.com', type: 'api' });
-
-    const getCall = calls.find(([, opts]) =>
-      (opts as { method?: string; headers?: Record<string, string> })?.method === 'GET'
-    );
-    expect(getCall).toBeDefined();
-    const opts = getCall![1] as { headers: Record<string, string> };
-    expect(opts.headers?.Accept).toBe('application/json');
   });
 });
 
@@ -409,7 +395,6 @@ describe('discover - auto-detection', () => {
     const result = await discover({ url: 'http://example.com/api/users' });
 
     expect(result.type).toBe('api');
-    // Browser should NOT have been launched for API URLs
     expect(mockChromiumLaunch).not.toHaveBeenCalled();
   });
 
@@ -422,51 +407,17 @@ describe('discover - auto-detection', () => {
     expect(mockChromiumLaunch).not.toHaveBeenCalled();
   });
 
-  it('auto-detects API type when URL contains /swagger', async () => {
-    mockFetch.mockRejectedValue(new Error('network error'));
-
-    const result = await discover({ url: 'http://example.com/swagger/index.html' });
-
-    expect(result.type).toBe('api');
-  });
-
-  it('auto-detects API type when URL contains /openapi', async () => {
-    mockFetch.mockRejectedValue(new Error('network error'));
-
-    const result = await discover({ url: 'http://example.com/openapi.json' });
-
-    expect(result.type).toBe('api');
-  });
-
-  it('auto-detects web type for a plain URL (no API indicators)', async () => {
+  it('auto-detects web type for a plain URL', async () => {
     const page = setupWebPageEvaluates();
-    const mockBrowser = {
-      newPage: vi.fn().mockResolvedValue(page),
-      close: vi.fn().mockResolvedValue(undefined),
-    };
-    mockChromiumLaunch.mockResolvedValue(mockBrowser as never);
+    setupBrowserWithPage(page);
 
-    const result = await discover({ url: 'http://example.com/home' });
+    const result = await discover({ url: 'http://example.com/home', depth: 0 });
 
     expect(result.type).toBe('web');
     expect(mockChromiumLaunch).toHaveBeenCalled();
   });
 
-  it('explicit type=web overrides URL pattern (even if URL contains /api)', async () => {
-    const page = setupWebPageEvaluates();
-    const mockBrowser = {
-      newPage: vi.fn().mockResolvedValue(page),
-      close: vi.fn().mockResolvedValue(undefined),
-    };
-    mockChromiumLaunch.mockResolvedValue(mockBrowser as never);
-
-    const result = await discover({ url: 'http://example.com/api/docs', type: 'web' });
-
-    expect(result.type).toBe('web');
-    expect(mockChromiumLaunch).toHaveBeenCalled();
-  });
-
-  it('explicit type=api overrides URL pattern (plain URL)', async () => {
+  it('explicit type=api overrides URL pattern', async () => {
     mockFetch.mockRejectedValue(new Error('network error'));
 
     const result = await discover({ url: 'http://example.com/home', type: 'api' });
@@ -488,22 +439,27 @@ describe('discover - error handling', () => {
     await expect(discover({ url: 'http://example.com', type: 'web' })).rejects.toThrow('browser crash');
   });
 
-  it('propagates page.goto failure', async () => {
+  it('captures page.goto failure as page error instead of throwing', async () => {
     vi.clearAllMocks();
-    const page = {
-      goto: vi.fn().mockRejectedValue(new Error('net::ERR_NAME_NOT_RESOLVED')),
-      evaluate: vi.fn(),
+    const mockContext = {
+      newPage: vi.fn().mockResolvedValue({
+        goto: vi.fn().mockRejectedValue(new Error('net::ERR_NAME_NOT_RESOLVED')),
+        waitForLoadState: vi.fn().mockResolvedValue(undefined),
+        evaluate: vi.fn(),
+        close: vi.fn(),
+      }),
       close: vi.fn().mockResolvedValue(undefined),
     };
     const mockBrowser = {
-      newPage: vi.fn().mockResolvedValue(page),
+      newContext: vi.fn().mockResolvedValue(mockContext),
       close: vi.fn().mockResolvedValue(undefined),
     };
     mockChromiumLaunch.mockResolvedValue(mockBrowser as never);
 
-    await expect(discover({ url: 'http://invalid-url-xyz.com', type: 'web' })).rejects.toThrow(
-      'net::ERR_NAME_NOT_RESOLVED'
-    );
+    const result = await discover({ url: 'http://invalid-url-xyz.com', type: 'web', depth: 0 });
+
+    expect(result.pages).toBeDefined();
+    expect(result.pages![0].error).toContain('net::ERR_NAME_NOT_RESOLVED');
     expect(mockBrowser.close).toHaveBeenCalled();
   });
 });

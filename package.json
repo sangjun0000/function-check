@@ -1,7 +1,7 @@
 {
   "name": "function-check",
-  "version": "7.0.0",
-  "description": "AI-native verification platform — Web, HTTP, and CLI testing with orchestration, smart reporting, and failure intelligence",
+  "version": "8.0.0",
+  "description": "AI-native QA verification platform — comprehensive feature-level testing with site crawling, strict verification, and feature checklist reports",
   "type": "module",
   "bin": {
     "function-check": "build/index.js"

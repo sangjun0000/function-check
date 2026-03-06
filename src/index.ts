@@ -17,7 +17,7 @@ const verificationHistory: unknown[] = [];
 
 const server = new McpServer({
   name: 'function-check',
-  version: '6.1.0',
+  version: '8.0.0',
 });
 
 function toolError(tool: string, error: unknown) {
@@ -52,7 +52,11 @@ const webActionSchema = z.object({
 // Tool: verify_web
 server.tool(
   'verify_web',
-  'Verify web application behavior by running a sequence of browser actions. Pass headed: true to run in a visible browser window for debugging.',
+  `Verify web application behavior by running a sequence of browser actions. STRICT by default:
+- navigate action FAILS on HTTP 4xx/5xx error responses
+- Uncaught JS exceptions are auto-detected and reported as failures
+- Browser console errors are auto-captured
+Always include check_text or check_visible assertions after interactions to verify the result — clicking a button without checking the outcome is NOT a valid test.`,
   {
     url: z.string().describe('The starting URL to navigate to'),
     actions: z.array(webActionSchema).describe('Sequence of browser actions to execute'),
@@ -101,7 +105,11 @@ server.tool(
 // Tool: verify_http
 server.tool(
   'verify_http',
-  'Verify HTTP API endpoints with declarative assertions — supports JSONPath, status codes, headers, and variable extraction',
+  `Verify HTTP API endpoints with declarative assertions. STRICT by default:
+- Returns FAIL for HTTP 4xx/5xx even without explicit assertions
+- Always include assert.status or assert.json to make verification meaningful
+- Without assertions, only connectivity is verified (but errors are still caught)
+Supports JSONPath, status codes, headers, body substring checks, and variable extraction.`,
   {
     method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional().describe('HTTP method (default: GET)'),
     url: z.string().describe('The URL to send the request to'),
@@ -162,15 +170,34 @@ server.tool(
 // Tool: generate_report
 server.tool(
   'generate_report',
-  'Generate a Markdown report from verification results and save it to disk',
+  `Generate a feature checklist report from verification results.
+When checklist is provided, outputs a feature table format:
+| # | Feature | Type | Status | Details |
+This is the primary output format — use discover's checklist, update each item's status after verification, then pass it here.`,
   {
     title: z.string().describe('Title of the report'),
     results: z.array(z.any()).describe('Array of verification results (web or local)'),
     output_path: z.string().optional().describe('File path to save the report (default: reports/report-<timestamp>.md)'),
+    checklist: z.array(z.object({
+      id: z.number(),
+      feature: z.string(),
+      page: z.string(),
+      type: z.string(),
+      selector: z.string().optional(),
+      status: z.enum(['pending', 'pass', 'fail', 'skip']),
+      error: z.string().optional(),
+      duration: z.number().optional(),
+      details: z.record(z.string(), z.any()).optional(),
+    })).optional().describe('Feature checklist from discover — with status updated after verification'),
   },
-  async ({ title, results, output_path }) => {
+  async ({ title, results, output_path, checklist }) => {
     try {
-      const { filePath, content } = await generateReport({ title, results, output_path });
+      const { filePath, content } = await generateReport({
+        title,
+        results,
+        output_path,
+        checklist: checklist as import('./types.js').FeatureChecklistItem[] | undefined,
+      });
       return {
         content: [
           {
@@ -188,14 +215,18 @@ server.tool(
 // Tool: discover
 server.tool(
   'discover',
-  'Introspect a URL and return structured testable elements — extracts forms, buttons, links, inputs, navigation, interactive components, and page metadata for web pages; probes common API endpoints for APIs',
+  `Crawl a website and generate a comprehensive feature checklist for QA verification.
+Discovers ALL pages (same-origin, depth-limited), and for each page extracts: forms, buttons, links, inputs, navigation, interactive components.
+Returns a structured feature checklist (id, feature name, page, type, selector, status) that you MUST use to systematically verify every feature.
+IMPORTANT: After calling discover, iterate through each checklist item and verify it using verify_web or verify_http. Report results as a feature table.`,
   {
-    url: z.string().describe('The URL to introspect'),
+    url: z.string().describe('The starting URL to crawl'),
     type: z.enum(['web', 'api']).optional().describe('Force discovery type — auto-detected when omitted'),
+    depth: z.number().optional().describe('Max crawl depth (default: 3, max: 5). 0 = single page only'),
   },
-  async ({ url, type }) => {
+  async ({ url, type, depth }) => {
     try {
-      const result = await discover({ url, type });
+      const result = await discover({ url, type, depth: Math.min(depth ?? 3, 5) });
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };

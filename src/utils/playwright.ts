@@ -1,7 +1,7 @@
 import { chromium, Browser, Page, devices } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { WebAction, ActionResult } from '../types.js';
+import type { WebAction, WebActionType, ActionResult } from '../types.js';
 import { getOrCreateSession } from './browser-session.js';
 import { defaultConfig } from './config.js';
 import { saveBaseline, compareScreenshot } from './visual-regression.js';
@@ -22,11 +22,15 @@ export async function executeAction(page: Page, action: WebAction, baseUrl: stri
       case 'navigate': {
         const target = action.url ?? '';
         const href = target.startsWith('http') ? target : new URL(target, baseUrl).href;
-        await page.goto(href, { waitUntil: 'load' });
+        const response = await page.goto(href, { waitUntil: 'load' });
+        const httpStatus = response?.status() ?? 0;
+        const isErrorStatus = httpStatus >= 400;
         return {
           action,
-          success: true,
-          message: `Navigated to ${href}`,
+          success: !isErrorStatus,
+          message: isErrorStatus
+            ? `Navigation failed: HTTP ${httpStatus} at ${href}`
+            : `Navigated to ${href} (HTTP ${httpStatus})`,
           duration: Date.now() - startTime,
         };
       }
@@ -357,12 +361,47 @@ export async function runActions(
   if (session_id) {
     const { page } = await getOrCreateSession(session_id, undefined, headless);
     if (network) await applyNetworkThrottle(page, network);
+
+    // Auto-collect page errors for session-based browsers too
+    const sessionPageErrors: string[] = [];
+    page.on('pageerror', (err) => {
+      sessionPageErrors.push(err.message);
+    });
+    const sessionConsoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        sessionConsoleErrors.push(msg.text());
+      }
+    });
+
     const results: ActionResult[] = [];
     for (const action of actions) {
       const result = await executeAction(page, action, baseUrl);
       results.push(result);
       if (pause_on_failure && !result.success) break;
     }
+
+    if (sessionPageErrors.length > 0) {
+      results.push({
+        action: { type: 'evaluate' as WebActionType, script: '(auto-detected page errors)' },
+        success: false,
+        message: `Uncaught JS errors detected:\n${sessionPageErrors.map((e) => `  - ${e}`).join('\n')}`,
+        duration: 0,
+      });
+    }
+    if (sessionConsoleErrors.length > 0) {
+      results.push({
+        action: { type: 'console_log' as WebActionType },
+        success: false,
+        message: `Browser console errors detected:\n${sessionConsoleErrors.map((e) => `  - ${e}`).join('\n')}`,
+        duration: 0,
+      });
+    }
+
+    // Clean up listeners to avoid stacking on reused sessions
+    page.removeAllListeners('pageerror');
+    page.removeAllListeners('console');
+
     // browser lifecycle managed by BrowserSession — don't return it
     return { results };
   }
@@ -379,6 +418,20 @@ export async function runActions(
   const context = await browser.newContext(contextOptions);
   const page = await context.newPage();
 
+  // Auto-collect page errors (uncaught JS exceptions)
+  const pageErrors: string[] = [];
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message);
+  });
+
+  // Auto-collect console errors
+  const consoleErrors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      consoleErrors.push(msg.text());
+    }
+  });
+
   // Apply network throttling if specified
   if (network) await applyNetworkThrottle(page, network);
 
@@ -388,6 +441,26 @@ export async function runActions(
     const result = await executeAction(page, action, baseUrl);
     results.push(result);
     if (pause_on_failure && !result.success) break;
+  }
+
+  // Append page errors as a synthetic failed action if any uncaught exceptions occurred
+  if (pageErrors.length > 0) {
+    results.push({
+      action: { type: 'evaluate' as WebActionType, script: '(auto-detected page errors)' },
+      success: false,
+      message: `Uncaught JS errors detected:\n${pageErrors.map((e) => `  - ${e}`).join('\n')}`,
+      duration: 0,
+    });
+  }
+
+  // Append console errors as a warning action
+  if (consoleErrors.length > 0) {
+    results.push({
+      action: { type: 'console_log' as WebActionType },
+      success: false,
+      message: `Browser console errors detected:\n${consoleErrors.map((e) => `  - ${e}`).join('\n')}`,
+      duration: 0,
+    });
   }
 
   let videoPath: string | undefined;

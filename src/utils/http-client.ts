@@ -284,6 +284,7 @@ export async function executeHttpRequest(options: {
   extract?: Record<string, string>;
   retries?: number;
   retry_delay?: number;
+  strict?: boolean;
 }): Promise<HttpVerifyResult> {
   const method = options.method ?? 'GET';
   const timeout = options.timeout ?? DEFAULT_TIMEOUT;
@@ -346,12 +347,28 @@ export async function executeHttpRequest(options: {
     ? extractVariables(options.extract, responseBody)
     : {};
 
+  // Strict mode: fail on 4xx/5xx even without explicit assertions
+  const strict = options.strict !== false;
+  const isErrorStatus = status >= 400;
+  const statusFailedInStrict = strict && isErrorStatus && !options.assert?.status;
+
+  if (statusFailedInStrict) {
+    assertions.push({
+      path: 'status (strict)',
+      expected: '2xx/3xx',
+      actual: status,
+      passed: false,
+    });
+  }
+
   const allPassed = assertions.length === 0 || assertions.every((a) => a.passed);
   const failedCount = assertions.filter((a) => !a.passed).length;
 
   let message: string;
   if (allPassed) {
     message = `Request succeeded: ${status} ${method} ${options.url}`;
+  } else if (statusFailedInStrict) {
+    message = `HTTP ${status} error (strict mode) — server returned error status for ${method} ${options.url}`;
   } else {
     message = `${failedCount} assertion(s) failed`;
   }
